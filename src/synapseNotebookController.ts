@@ -7,6 +7,7 @@ export class SynapseNotebookController {
     private controller: vscode.NotebookController;
     private sessionManager: LivySessionManager;
     private executionOrder = 0;
+    private notebookSessions: Map<string, number> = new Map(); // Track attached session per notebook
 
     constructor() {
         this.sessionManager = LivySessionManager.getInstance();
@@ -311,15 +312,35 @@ export class SynapseNotebookController {
     private async getOrCreateSession(notebook: vscode.NotebookDocument): Promise<number | undefined> {
         const notebookUri = notebook.uri.toString();
 
+        // Check if this notebook already has an attached session
+        const attachedSessionId = this.notebookSessions.get(notebookUri);
+        if (attachedSessionId !== undefined) {
+            // Verify the attached session is still healthy
+            const isHealthy = await this.sessionManager.checkSessionHealth(attachedSessionId);
+            if (isHealthy) {
+                return attachedSessionId;
+            } else {
+                // Session is no longer healthy, remove it
+                this.notebookSessions.delete(notebookUri);
+                vscode.window.showWarningMessage(
+                    `Session ${attachedSessionId} is no longer available. Please select a new session.`
+                );
+            }
+        }
+
+        // Check for existing sessions for this notebook (from sessionManager)
         const existingSessions = this.sessionManager.getSessionsForNotebook(notebookUri);
         
         for (const session of existingSessions) {
             const isHealthy = await this.sessionManager.checkSessionHealth(session.id);
             if (isHealthy) {
+                // Attach this session to the notebook
+                this.notebookSessions.set(notebookUri, session.id);
                 return session.id;
             }
         }
 
+        // No attached or existing session, check if there are any other sessions available
         const allSessions = this.sessionManager.getAllSessions();
         if (allSessions.length > 0) {
             const options = [
@@ -340,11 +361,20 @@ export class SynapseNotebookController {
             }
 
             if (selected.value !== 'new') {
-                return parseInt(selected.value);
+                const sessionId = parseInt(selected.value);
+                // Attach the selected session to this notebook
+                this.notebookSessions.set(notebookUri, sessionId);
+                return sessionId;
             }
         }
 
-        return await this.createSessionFromNotebook(notebook);
+        // Create a new session
+        const sessionId = await this.createSessionFromNotebook(notebook);
+        if (sessionId !== undefined) {
+            // Attach the new session to this notebook
+            this.notebookSessions.set(notebookUri, sessionId);
+        }
+        return sessionId;
     }
 
     private async createSessionFromNotebook(
@@ -421,5 +451,13 @@ export class SynapseNotebookController {
 
     public getController(): vscode.NotebookController {
         return this.controller;
+    }
+
+    public detachSession(notebookUri: string): void {
+        this.notebookSessions.delete(notebookUri);
+    }
+
+    public getAttachedSession(notebookUri: string): number | undefined {
+        return this.notebookSessions.get(notebookUri);
     }
 }

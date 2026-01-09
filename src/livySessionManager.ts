@@ -180,4 +180,29 @@ export class LivySessionManager {
             return false;
         }
     }
+
+    public async killAllSessions(): Promise<void> {
+        const sessionIds = Array.from(this.sessions.keys());
+        
+        if (sessionIds.length === 0) {
+            return;
+        }
+
+        console.log(`Killing ${sessionIds.length} active Livy session(s)...`);
+        
+        const killPromises = sessionIds.map(async (id) => {
+            const sessionInfo = this.sessions.get(id);
+            if (sessionInfo) {
+                try {
+                    await sessionInfo.client.killSession(id);
+                    this.sessions.delete(id);
+                    console.log(`Session ${id} terminated`);
+                } catch (error) {
+                    console.error(`Failed to kill session ${id}:`, error);
+                }
+            }
+        });
+
+        await Promise.all(killPromises);
+    }
 }
